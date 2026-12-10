@@ -530,6 +530,49 @@ class OdooClient:
             )
         return content
 
+    def fetch_portal_pdf(self, model: str, record_id: int) -> bytes:
+        """Render a record's PDF through its portal share link.
+
+        Portal documents (quotations, invoices, purchase orders) carry an
+        access token, so the PDF can be downloaded without a web login. This
+        works when the configured credential is an API key. The link is asked
+        for without ``download`` so Odoo renders the document fresh instead of
+        returning a previously stored copy.
+        """
+        portal_path = self.execute_method(
+            model, "get_portal_url", [int(record_id)], report_type="pdf"
+        )
+        if not isinstance(portal_path, str) or not portal_path.startswith("/"):
+            raise ValueError(f"Odoo returned no portal link for {model} {record_id}.")
+        context = (
+            ssl._create_unverified_context()
+            if self.url.startswith("https://") and not self.verify_ssl
+            else None
+        )
+        request = urllib.request.Request(
+            f"{self.url}{portal_path}",
+            method="GET",
+            headers={"Accept": "application/pdf"},
+        )
+        try:
+            with urllib.request.urlopen(
+                request, timeout=max(self.timeout, 60), context=context
+            ) as response:
+                content = response.read()
+        except urllib.error.HTTPError as err:
+            raise ValueError(
+                f"Odoo could not render the portal PDF for {model} {record_id} "
+                f"(HTTP {err.code})."
+            ) from err
+        except urllib.error.URLError as err:
+            raise ConnectionError(f"Odoo portal download failed: {err}") from err
+        if not content.startswith(b"%PDF"):
+            raise ValueError(
+                f"Odoo did not return a PDF from the portal link for {model} "
+                f"{record_id}."
+            )
+        return content
+
     def get_models(self) -> dict[str, Any]:
         """
         Get a list of all available models in the system

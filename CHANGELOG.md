@@ -8,9 +8,11 @@ All notable changes to this project will be documented in this file.
 - **`get_report_pdf`** — render a record's printable PDF (the same document as
   Odoo's Print button) and return it as size-capped base64. Defaults cover
   `sale.order`, `account.move`, `purchase.order` and `stock.picking`; any other
-  installed report can be named explicitly. Uses a short-lived web session
-  because Odoo has no public RPC method for report rendering, so the login
-  needs its real password and no two-factor authentication. Refused for models
+  installed report can be named explicitly. The standard document for
+  `sale.order`, `account.move` and `purchase.order` comes through the record's
+  portal share link, which works with an API key; a named report or
+  `stock.picking` uses a short-lived web session, which needs the login's real
+  password and no two-factor authentication. Refused for models
   under a field ACL, since a rendered document cannot be redacted. Tool count
   39 → 40.
 

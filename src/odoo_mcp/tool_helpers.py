@@ -151,6 +151,11 @@ DEFAULT_REPORT_NAMES = {
 }
 
 
+# Models whose standard document can be fetched through a portal share link,
+# which needs no web login.
+PORTAL_REPORT_MODELS = frozenset({"sale.order", "account.move", "purchase.order"})
+
+
 def resolve_report_name(model: str, report_name: Optional[str]) -> str:
     """Pick the report to render: explicit name, else the model's default."""
     chosen = (report_name or "").strip() or DEFAULT_REPORT_NAMES.get(model, "")

@@ -18,6 +18,7 @@ class ReportClient:
         self.content = content
         self.found = found
         self.rendered = []
+        self.portal = []
 
     def execute_method(self, model, method, *args, **kwargs):
         assert method == "read"
@@ -27,6 +28,10 @@ class ReportClient:
 
     def fetch_report_pdf(self, report_name, record_ids):
         self.rendered.append((report_name, record_ids))
+        return self.content
+
+    def fetch_portal_pdf(self, model, record_id):
+        self.portal.append((model, record_id))
         return self.content
 
 
@@ -41,7 +46,33 @@ def test_get_report_pdf_uses_model_default_and_returns_content():
     assert report["filename"] == "S17830.pdf"
     assert report["file_size"] == len(PDF_BYTES)
     assert base64.b64decode(report["data_base64"]) == PDF_BYTES
-    assert client.rendered == [("sale.report_saleorder", [17830])]
+    assert report["source"] == "portal"
+    assert client.portal == [("sale.order", 17830)]
+    assert client.rendered == []
+
+
+def test_get_report_pdf_uses_web_session_for_non_portal_models():
+    server = importlib.import_module("odoo_mcp.server")
+    client = ReportClient()
+
+    report = server.get_report_pdf(FakeCtx(client), "stock.picking", 5)
+
+    assert report["success"] is True
+    assert report["source"] == "web_session"
+    assert client.rendered == [("stock.report_deliveryslip", [5])]
+    assert client.portal == []
+
+
+def test_get_report_pdf_named_report_on_portal_model_uses_web_session():
+    server = importlib.import_module("odoo_mcp.server")
+    client = ReportClient()
+
+    report = server.get_report_pdf(
+        FakeCtx(client), "sale.order", 5, report_name="sale.report_saleorder_pro_forma"
+    )
+
+    assert report["source"] == "web_session"
+    assert client.rendered == [("sale.report_saleorder_pro_forma", [5])]
 
 
 def test_get_report_pdf_accepts_explicit_report_name():
@@ -89,6 +120,7 @@ def test_get_report_pdf_rejects_bad_input_and_missing_records():
     assert missing["success"] is False
     assert "Record not found" in missing["error"]
     assert client.rendered == []
+    assert client.portal == []
 
 
 def test_resolve_report_name_defaults_and_validation():
@@ -172,3 +204,35 @@ def test_fetch_report_pdf_rejects_non_pdf(odoo_web, monkeypatch):
     monkeypatch.setattr(_OdooWebHandler, "pdf", b"<html>login</html>")
     with pytest.raises(ValueError, match="did not return a PDF"):
         _client(odoo_web).fetch_report_pdf("sale.report_saleorder", [3])
+
+
+def test_fetch_portal_pdf_uses_share_link_without_login(odoo_web, monkeypatch):
+    client = _client(odoo_web, password="api-key")
+    calls = []
+
+    def fake_execute(model, method, *args, **kwargs):
+        calls.append((model, method, args, kwargs))
+        return "/my/orders/3?access_token=tok&report_type=pdf"
+
+    client.execute_method = fake_execute
+    monkeypatch.setattr(
+        _OdooWebHandler,
+        "do_GET",
+        lambda self: (
+            self.server.paths.append(self.path),
+            self.send_response(200),
+            self.end_headers(),
+            self.wfile.write(PDF_BYTES),
+        ),
+    )
+
+    assert client.fetch_portal_pdf("sale.order", 3) == PDF_BYTES
+    assert calls == [("sale.order", "get_portal_url", ([3],), {"report_type": "pdf"})]
+    assert odoo_web.paths == ["/my/orders/3?access_token=tok&report_type=pdf"]
+
+
+def test_fetch_portal_pdf_rejects_missing_link(odoo_web):
+    client = _client(odoo_web)
+    client.execute_method = lambda *args, **kwargs: False
+    with pytest.raises(ValueError, match="no portal link"):
+        client.fetch_portal_pdf("sale.order", 3)

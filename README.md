@@ -335,7 +335,7 @@ odoo-mcp --health
 | `schema_catalog` | Build a bounded model catalog with optional field metadata. |
 | `build_domain` | Build and validate an Odoo domain from structured conditions. |
 | `read_attachment` | Read an `ir.attachment`'s metadata and size-capped base64 content (`ODOO_MCP_MAX_ATTACHMENT_BYTES`, default 1 MiB). |
-| `get_report_pdf` | Render a record's printable PDF (quotation, invoice, purchase order, delivery slip, or a named report) and return size-capped base64 content. Opens a short-lived Odoo web session, so the configured login needs its real password (not an API key) and no two-factor authentication. Refused for models under a field ACL. |
+| `get_report_pdf` | Render a record's printable PDF (quotation, invoice, purchase order, delivery slip, or a named report) and return size-capped base64 content. The standard document for `sale.order`, `account.move` and `purchase.order` is fetched through the record's portal share link, which works with an API key. A named report, or `stock.picking`, opens a short-lived Odoo web session, which needs the login's real password (not an API key) and no two-factor authentication. Refused for models under a field ACL. |
 
 ### Write & Operate (5)
 

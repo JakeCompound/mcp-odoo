@@ -22,6 +22,7 @@ from .field_policy import get_field_policy
 from .odoo_client import list_configured_instances
 from .rate_limit import check_rate, rate_report
 from .tool_helpers import (
+    PORTAL_REPORT_MODELS,
     EmployeeSearchResult,
     Holiday,
     SearchEmployeeResponse,
@@ -591,6 +592,11 @@ def get_report_pdf(
     purchase.report_purchaseorder, stock.picking -> stock.report_deliveryslip.
     Pass report_name (technical name) for any other installed report.
 
+    The default document for sale.order, account.move and purchase.order is
+    fetched through the record's portal share link (no web login needed).
+    A named report, or stock.picking, needs a web session: the login's real
+    password and no two-factor authentication.
+
     Content is returned only when it fits under the cap
     (ODOO_MCP_MAX_ATTACHMENT_BYTES, default 1 MiB). A rendered document
     cannot be field-redacted, so models under a field ACL are refused.
@@ -623,7 +629,15 @@ def get_report_pdf(
                 "error": f"Record not found: {model} ID {record_id}",
             }
         display_name = str(rows[0].get("display_name") or f"{model}-{record_id}")
-        content = odoo.fetch_report_pdf(chosen_report, [record_id])
+        # The standard document of a portal model is fetched through its
+        # share link first: that needs no web login, so it works with an API
+        # key. A named report, or any other model, uses a web session.
+        source = "web_session"
+        if not (report_name or "").strip() and model in PORTAL_REPORT_MODELS:
+            content = odoo.fetch_portal_pdf(model, record_id)
+            source = "portal"
+        else:
+            content = odoo.fetch_report_pdf(chosen_report, [record_id])
         cap = max_attachment_bytes()
         warnings: List[str] = []
         data_base64: Optional[str] = None
@@ -643,6 +657,7 @@ def get_report_pdf(
             "model": model,
             "record_id": record_id,
             "report_name": chosen_report,
+            "source": source,
             "filename": f"{safe_name}.pdf",
             "mimetype": "application/pdf",
             "file_size": len(content),
