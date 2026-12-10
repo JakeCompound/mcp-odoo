@@ -90,6 +90,10 @@ class FieldPolicy:
                 allow = set(rule.fields) if allow is None else (allow & rule.fields)
         return (frozenset(allow) if allow is not None else None, frozenset(deny))
 
+    def has_rules(self, instance: str, model: str) -> bool:
+        """Whether any field rule applies to this (instance, model)."""
+        return self._effective(instance, model) is not None
+
     def filter_fields(
         self, instance: str, model: str, field_names: Iterable[str]
     ) -> Tuple[List[str], List[str]]:

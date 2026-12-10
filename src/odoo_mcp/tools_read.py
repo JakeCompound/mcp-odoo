@@ -2,10 +2,11 @@
 MCP tools: read domain.
 
 Includes: list_models, get_model_fields, search_records, read_record,
-read_attachment, aggregate_records, schema_catalog, search_employee,
+read_attachment, get_report_pdf, aggregate_records, schema_catalog, search_employee,
 search_holidays, list_instances, get_odoo_profile, health_check.
 """
 
+import base64
 import json
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
@@ -28,6 +29,7 @@ from .tool_helpers import (
     clamp_limit,
     max_attachment_bytes,
     normalize_domain_input,
+    resolve_report_name,
     validate_model_name,
 )
 from .server_core import (
@@ -565,6 +567,92 @@ def read_attachment(
         }
     except Exception as e:
         return {"success": False, "tool": "read_attachment", "error": str(e)}
+
+
+@mcp.tool(
+    description=(
+        "Render a record's printable PDF (quotation, invoice, purchase order, "
+        "delivery slip, or a named report) and return size-capped base64 content"
+    ),
+    annotations=READ_ONLY_TOOL,
+    structured_output=True,
+)
+def get_report_pdf(
+    ctx: Context,
+    model: str,
+    record_id: int,
+    report_name: Optional[str] = None,
+    instance: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Render the printed PDF for one record, the same document as Odoo's
+    Print button. Defaults: sale.order -> sale.report_saleorder,
+    account.move -> account.report_invoice, purchase.order ->
+    purchase.report_purchaseorder, stock.picking -> stock.report_deliveryslip.
+    Pass report_name (technical name) for any other installed report.
+
+    Content is returned only when it fits under the cap
+    (ODOO_MCP_MAX_ATTACHMENT_BYTES, default 1 MiB). A rendered document
+    cannot be field-redacted, so models under a field ACL are refused.
+    """
+    try:
+        validate_model_name(model)
+        if record_id < 1:
+            raise ValueError("record_id must be greater than 0")
+        chosen_report = resolve_report_name(model, report_name)
+        instance_name, odoo = _resolve_odoo(ctx, instance)
+        if get_field_policy().has_rules(instance_name, model):
+            return {
+                "success": False,
+                "tool": "get_report_pdf",
+                "error": (
+                    f"Field ACL rules apply to {model}; a rendered PDF cannot be "
+                    "redacted, so report rendering is refused for this model."
+                ),
+            }
+        refusal = check_rate(instance_name, "get_report_pdf")
+        if refusal is not None:
+            return refusal
+        rows = odoo.execute_method(
+            model, "read", [record_id], fields=["display_name"]
+        )
+        if not isinstance(rows, list) or not rows:
+            return {
+                "success": False,
+                "tool": "get_report_pdf",
+                "error": f"Record not found: {model} ID {record_id}",
+            }
+        display_name = str(rows[0].get("display_name") or f"{model}-{record_id}")
+        content = odoo.fetch_report_pdf(chosen_report, [record_id])
+        cap = max_attachment_bytes()
+        warnings: List[str] = []
+        data_base64: Optional[str] = None
+        if len(content) > cap:
+            warnings.append(
+                f"Rendered PDF is {len(content)} bytes; cap is {cap} "
+                "(raise ODOO_MCP_MAX_ATTACHMENT_BYTES to fetch it)."
+            )
+        else:
+            data_base64 = base64.b64encode(content).decode("ascii")
+        safe_name = "".join(
+            char if char.isalnum() or char in " ._-" else "_" for char in display_name
+        ).strip() or f"{model}-{record_id}"
+        return {
+            "success": True,
+            "tool": "get_report_pdf",
+            "model": model,
+            "record_id": record_id,
+            "report_name": chosen_report,
+            "filename": f"{safe_name}.pdf",
+            "mimetype": "application/pdf",
+            "file_size": len(content),
+            "data_base64": data_base64,
+            "data_included": data_base64 is not None,
+            "max_bytes": cap,
+            "warnings": warnings,
+        }
+    except Exception as e:
+        return {"success": False, "tool": "get_report_pdf", "error": str(e)}
 
 
 @mcp.tool(

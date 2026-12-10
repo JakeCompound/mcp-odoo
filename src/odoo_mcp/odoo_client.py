@@ -6,6 +6,7 @@ the External JSON-2 API by setting ``ODOO_TRANSPORT=json2`` and an API key.
 """
 
 import http.client
+import http.cookiejar
 import json
 import os
 import re
@@ -451,6 +452,83 @@ class OdooClient:
         if not isinstance(payload, dict):
             raise ValueError(f"{path} did not return a JSON object")
         return payload
+
+    def fetch_report_pdf(self, report_name: str, record_ids: list[int]) -> bytes:
+        """Render a QWeb PDF report through Odoo's web report controller.
+
+        Odoo exposes no public RPC method for rendering reports, so this opens
+        a short-lived web session with the configured login and downloads
+        ``/report/pdf/<report_name>/<ids>``. It needs the account's real
+        password: an Odoo API key or a login protected by two-factor
+        authentication cannot open a web session.
+        """
+        if not record_ids:
+            raise ValueError("record_ids must not be empty")
+        context = (
+            ssl._create_unverified_context()
+            if self.url.startswith("https://") and not self.verify_ssl
+            else None
+        )
+        handlers: list[Any] = [
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+        ]
+        if context is not None:
+            handlers.append(urllib.request.HTTPSHandler(context=context))
+        opener = urllib.request.build_opener(*handlers)
+
+        auth_body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "method": "call",
+                "params": {
+                    "db": self.db,
+                    "login": self.username,
+                    "password": self.password,
+                },
+            }
+        ).encode("utf-8")
+        auth_request = urllib.request.Request(
+            f"{self.url}/web/session/authenticate",
+            data=auth_body,
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with opener.open(auth_request, timeout=self.timeout) as response:
+                auth_payload = json.loads(response.read().decode("utf-8"))
+        except urllib.error.URLError as err:
+            raise ConnectionError(f"Odoo web login failed: {err}") from err
+        result = auth_payload.get("result") if isinstance(auth_payload, dict) else None
+        if not isinstance(result, dict) or not result.get("uid"):
+            raise ValueError(
+                "Odoo web login was refused. Report rendering needs the login's "
+                "real password (not an API key) and a login without two-factor "
+                "authentication."
+            )
+
+        ids = ",".join(str(int(record_id)) for record_id in record_ids)
+        report_request = urllib.request.Request(
+            f"{self.url}/report/pdf/{urllib.parse.quote(report_name)}/{ids}",
+            method="GET",
+            headers={"Accept": "application/pdf"},
+        )
+        # Rendering a long document takes longer than a normal RPC call.
+        report_timeout = max(self.timeout, 60)
+        try:
+            with opener.open(report_request, timeout=report_timeout) as response:
+                content = response.read()
+        except urllib.error.HTTPError as err:
+            raise ValueError(
+                f"Odoo could not render report {report_name!r} (HTTP {err.code})."
+            ) from err
+        except urllib.error.URLError as err:
+            raise ConnectionError(f"Odoo report download failed: {err}") from err
+        if not content.startswith(b"%PDF"):
+            raise ValueError(
+                f"Odoo did not return a PDF for report {report_name!r}. Check the "
+                "report name and that the login can read the record."
+            )
+        return content
 
     def get_models(self) -> dict[str, Any]:
         """

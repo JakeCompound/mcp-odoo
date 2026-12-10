@@ -139,6 +139,33 @@ def max_attachment_bytes() -> int:
     return max(1, min(value, ATTACHMENT_BYTES_HARD_CAP))
 
 
+REPORT_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*$")
+
+# Standard printable documents, keyed by model. Callers can pass any other
+# installed report's technical name explicitly.
+DEFAULT_REPORT_NAMES = {
+    "sale.order": "sale.report_saleorder",
+    "account.move": "account.report_invoice",
+    "purchase.order": "purchase.report_purchaseorder",
+    "stock.picking": "stock.report_deliveryslip",
+}
+
+
+def resolve_report_name(model: str, report_name: Optional[str]) -> str:
+    """Pick the report to render: explicit name, else the model's default."""
+    chosen = (report_name or "").strip() or DEFAULT_REPORT_NAMES.get(model, "")
+    if not chosen:
+        raise ValueError(
+            f"No default report for model {model!r}. Pass report_name, e.g. "
+            "'sale.report_saleorder'."
+        )
+    if not REPORT_NAME_RE.fullmatch(chosen):
+        raise ValueError(
+            "Invalid report name. Use the technical name like 'sale.report_saleorder'."
+        )
+    return chosen
+
+
 def truthy_env(name: str) -> bool:
     """Read a common boolean environment flag."""
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}

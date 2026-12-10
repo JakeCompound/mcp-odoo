@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **`get_report_pdf`** — render a record's printable PDF (the same document as
+  Odoo's Print button) and return it as size-capped base64. Defaults cover
+  `sale.order`, `account.move`, `purchase.order` and `stock.picking`; any other
+  installed report can be named explicitly. Uses a short-lived web session
+  because Odoo has no public RPC method for report rendering, so the login
+  needs its real password and no two-factor authentication. Refused for models
+  under a field ACL, since a rendered document cannot be redacted. Tool count
+  39 → 40.
+
 ## [1.0.0] - 2026-06-11
 
 The v1.0 milestone: four roadmap phases close the highest-value gaps no
